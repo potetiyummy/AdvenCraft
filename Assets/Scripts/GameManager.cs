@@ -4,6 +4,8 @@ using UnityEngine;
 public class GameManager : MonoBehaviour
 {
     public static GameManager Instance;
+    public static bool HideMenu;   // 撮影用
+    bool confirmQuit;
     public int total;
     public int collected;
     float messageTimer;
@@ -33,10 +35,24 @@ public class GameManager : MonoBehaviour
             var c = new GUIStyle(style) { alignment = TextAnchor.UpperCenter };
             GUI.Label(new Rect(0, 60, Screen.width, 40), message, c);
         }
-        if (!PlayerController.Paused) { GUI.Label(new Rect(Screen.width / 2 - 4, Screen.height / 2 - 10, 20, 20), "+"); return; }
+        if (!PlayerController.Paused || HideMenu) { confirmQuit = false; GUI.Label(new Rect(Screen.width / 2 - 4, Screen.height / 2 - 10, 20, 20), "+"); return; }
 
         // ポーズメニュー
         float w = 420, hgt = 340, x = (Screen.width - w) / 2, y = (Screen.height - hgt) / 2;
+
+        // 終了の確認ダイアログ
+        if (confirmQuit)
+        {
+            float dw = 420, dh = 170, dx = (Screen.width - dw) / 2, dy = (Screen.height - dh) / 2;
+            GUI.Box(new Rect(dx, dy, dw, dh), "");
+            var q = new GUIStyle(style) { alignment = TextAnchor.MiddleCenter, fontSize = 22, wordWrap = true };
+            GUI.Label(new Rect(dx, dy + 15, dw, 60), $"{Application.productName} を終了しますか?", q);
+            var b = new GUIStyle(GUI.skin.button) { fontSize = 18 };
+            if (GUI.Button(new Rect(dx + 30, dy + 100, 160, 42), "はい", b)) Application.Quit();
+            if (GUI.Button(new Rect(dx + dw - 190, dy + 100, 160, 42), "いいえ", b)) confirmQuit = false;
+            return;
+        }
+
         GUI.Box(new Rect(x, y, w, hgt), "");
         var title = new GUIStyle(style) { alignment = TextAnchor.MiddleCenter, fontSize = 26 };
         GUI.Label(new Rect(x, y + 10, w, 40), "メニュー", title);
@@ -52,6 +68,6 @@ public class GameManager : MonoBehaviour
         }
         GUI.backgroundColor = Color.white;
         if (GUI.Button(new Rect(x + 20, y + 240, w - 40, 38), "ゲームに戻る (Esc)", btn)) PlayerController.SetPaused(false);
-        if (GUI.Button(new Rect(x + 20, y + 285, w - 40, 38), "終了", btn)) Application.Quit();
+        if (GUI.Button(new Rect(x + 20, y + 285, w - 40, 38), "終了", btn)) confirmQuit = true;
     }
 }
