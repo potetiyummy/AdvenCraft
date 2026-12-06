@@ -18,7 +18,9 @@ public class DayNightCycle : MonoBehaviour
 
     void Update()
     {
-        Hour = (Hour + Time.deltaTime / dayLength * 24f) % 24f;
+        // Tキー長押しで早送り(約8秒で1日)
+        float speed = (!PlayerController.Paused && Input.GetKey(KeyCode.T)) ? 40f : 1f;
+        Hour = (Hour + Time.deltaTime * speed / dayLength * 24f) % 24f;
 
         // 6時=日の出(水平) 12時=真上 18時=日没
         float ang = (Hour - 6f) / 24f * 360f;

@@ -38,7 +38,7 @@ public class GameManager : MonoBehaviour
         if (!PlayerController.Paused || HideMenu) { confirmQuit = false; GUI.Label(new Rect(Screen.width / 2 - 4, Screen.height / 2 - 10, 20, 20), "+"); return; }
 
         // ポーズメニュー
-        float w = 420, hgt = 340, x = (Screen.width - w) / 2, y = (Screen.height - hgt) / 2;
+        float w = 420, hgt = 400, x = (Screen.width - w) / 2, y = (Screen.height - hgt) / 2;
 
         // 終了の確認ダイアログ
         if (confirmQuit)
@@ -67,7 +67,10 @@ public class GameManager : MonoBehaviour
                 FindFirstObjectByType<QualityManager>().Apply(i + 1);
         }
         GUI.backgroundColor = Color.white;
-        if (GUI.Button(new Rect(x + 20, y + 240, w - 40, 38), "ゲームに戻る (Esc)", btn)) PlayerController.SetPaused(false);
-        if (GUI.Button(new Rect(x + 20, y + 285, w - 40, 38), "終了", btn)) confirmQuit = true;
+        int hh = Mathf.FloorToInt(DayNightCycle.Hour), mm = Mathf.FloorToInt((DayNightCycle.Hour - hh) * 60f);
+        GUI.Label(new Rect(x + 20, y + 235, w - 40, 26), $"時刻 {hh:00}:{mm:00}  (プレイ中は T 長押しで早送り)", new GUIStyle(GUI.skin.label) { fontSize = 16 });
+        DayNightCycle.Hour = GUI.HorizontalSlider(new Rect(x + 25, y + 268, w - 50, 20), DayNightCycle.Hour, 0f, 23.99f);
+        if (GUI.Button(new Rect(x + 20, y + 300, w - 40, 38), "ゲームに戻る (Esc)", btn)) PlayerController.SetPaused(false);
+        if (GUI.Button(new Rect(x + 20, y + 345, w - 40, 38), "終了", btn)) confirmQuit = true;
     }
 }
