@@ -1,6 +1,6 @@
 using UnityEngine;
 
-// 一人称の移動・視点操作。WASD移動 / マウス視点 / Shiftでダッシュ / Spaceでジャンプ
+// 一人称の移動・視点操作。WASD移動 / マウス視点 / Shiftでダッシュ / Spaceでジャンプ / Escでメニュー
 [RequireComponent(typeof(CharacterController))]
 public class PlayerController : MonoBehaviour
 {
@@ -18,32 +18,40 @@ public class PlayerController : MonoBehaviour
     float safeTimer;
     const float fallLimit = -5f;
 
+    public static bool Paused => Cursor.lockState != CursorLockMode.Locked;
+
+    public static void SetPaused(bool paused)
+    {
+        Cursor.lockState = paused ? CursorLockMode.None : CursorLockMode.Locked;
+        Cursor.visible = paused;
+        Time.timeScale = paused ? 0f : 1f;
+    }
+
     void Start()
     {
         safePos = transform.position;
         cc = GetComponent<CharacterController>();
         cam = GetComponentInChildren<Camera>().transform;
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        SetPaused(false);
     }
 
     void Update()
     {
-        if (Input.GetKeyDown(KeyCode.Escape)) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
-        if (Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked)
-        { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
-        if (Cursor.lockState != CursorLockMode.Locked) return;
+        if (Input.GetKeyDown(KeyCode.Escape)) SetPaused(!Paused);
+        if (Paused) return;
 
         transform.Rotate(0, Input.GetAxis("Mouse X") * mouseSensitivity, 0);
         pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * mouseSensitivity, -85f, 85f);
         cam.localEulerAngles = new Vector3(pitch, 0, 0);
 
+        bool inWater = transform.position.y < WaterInfo.Level - 0.3f;   // 足が水に浸かっている
         Vector3 input = new Vector3(Input.GetAxisRaw("Horizontal"), 0, Input.GetAxisRaw("Vertical")).normalized;
         float speed = Input.GetKey(KeyCode.LeftShift) ? runSpeed : walkSpeed;
+        if (inWater) speed *= 0.5f;   // 川の中では遅くなる
         Vector3 move = transform.TransformDirection(input) * speed;
 
         if (cc.isGrounded && velY < 0) velY = -2f;
-        if (cc.isGrounded && Input.GetButtonDown("Jump")) velY = Mathf.Sqrt(jumpHeight * -2f * gravity);
+        if (cc.isGrounded && Input.GetButtonDown("Jump")) velY = Mathf.Sqrt(jumpHeight * (inWater ? 0.6f : 1f) * -2f * gravity);
         velY += gravity * Time.deltaTime;
         move.y = velY;
         cc.Move(move * Time.deltaTime);

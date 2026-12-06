@@ -5,6 +5,8 @@ using UnityEngine;
 // メニュー Tools > Build Adventure World でシーンを自動生成
 public static class WorldBuilder
 {
+    const string Gen = "Assets/Generated/";
+
     static Material Mat(Color c, bool emissive = false)
     {
         var m = new Material(Shader.Find("Standard")) { color = c };
@@ -12,13 +14,91 @@ public static class WorldBuilder
         return m;
     }
 
+    static Material WaterMat(Color c, float gloss, Texture tex = null)
+    {
+        var m = new Material(Shader.Find("Standard")) { color = c };
+        m.SetFloat("_Mode", 3);
+        m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetInt("_ZWrite", 0);
+        m.EnableKeyword("_ALPHABLEND_ON");
+        m.renderQueue = 3000;
+        m.SetFloat("_Glossiness", gloss);
+        if (tex) { m.mainTexture = tex; m.mainTextureScale = new Vector2(40, 40); }
+        return m;
+    }
+
+    static T Save<T>(T o, string file) where T : Object { AssetDatabase.CreateAsset(o, Gen + file); return o; }
+
+    // ---- 川の中心線(ワールドX座標。Zに応じて蛇行) ----
+    public static float RiverX(float z) => 38f + 14f * Mathf.Sin(z * 0.035f);
+
+    // ---- 手続き生成テクスチャ ----
+    static float TileNoise(float u, float v, float f)
+    {
+        float P(float x, float y) => Mathf.PerlinNoise(x + 100f, y + 100f);
+        return P(u * f, v * f) * (1 - u) * (1 - v) + P((u - 1) * f, v * f) * u * (1 - v)
+             + P(u * f, (v - 1) * f) * (1 - u) * v + P((u - 1) * f, (v - 1) * f) * u * v;
+    }
+
+    static Texture2D NoiseTex(Color a, Color b, float freq, int size = 256)
+    {
+        var t = new Texture2D(size, size, TextureFormat.RGBA32, true);
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float u = x / (float)size, v = y / (float)size;
+                float n = TileNoise(u, v, freq) * 0.7f + TileNoise(u, v, freq * 4f) * 0.3f;
+                t.SetPixel(x, y, Color.Lerp(a, b, n));
+            }
+        t.Apply();
+        return t;
+    }
+
+    static Texture2D GrassBladeTex()
+    {
+        int s = 64;
+        var t = new Texture2D(s, s, TextureFormat.RGBA32, true);
+        var clear = new Color(0, 0, 0, 0);
+        for (int y = 0; y < s; y++) for (int x = 0; x < s; x++) t.SetPixel(x, y, clear);
+        for (int i = 0; i < 7; i++)
+        {
+            int x0 = Random.Range(6, s - 6), hgt = Random.Range(28, 62);
+            float lean = Random.Range(-0.25f, 0.25f);
+            for (int y = 0; y < hgt; y++)
+            {
+                float k = y / (float)hgt;
+                int cx = Mathf.RoundToInt(x0 + lean * y * k);
+                int half = Mathf.Max(0, Mathf.RoundToInt((1 - k) * 2.5f));
+                var col = Color.Lerp(new Color(0.12f, 0.3f, 0.08f), new Color(0.55f, 0.75f, 0.25f), k);
+                for (int dx = -half; dx <= half; dx++)
+                    if (cx + dx >= 0 && cx + dx < s) t.SetPixel(cx + dx, y, col);
+            }
+        }
+        t.Apply();
+        return t;
+    }
+
+    // ---- 簡易プリミティブ ----
+    static GameObject Prim(PrimitiveType type, Transform parent, Vector3 pos, Vector3 scale, Material mat, bool collider = false)
+    {
+        var g = GameObject.CreatePrimitive(type);
+        g.transform.SetParent(parent, false);
+        g.transform.localPosition = pos;
+        g.transform.localScale = scale;
+        g.GetComponent<Renderer>().sharedMaterial = mat;
+        if (!collider) Object.DestroyImmediate(g.GetComponent<Collider>());
+        return g;
+    }
+
     [MenuItem("Tools/Build Adventure World")]
     public static void Build()
     {
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
         Random.InitState(12345);
+        if (!AssetDatabase.IsValidFolder("Assets/Generated")) AssetDatabase.CreateFolder("Assets", "Generated");
 
-        // 地形
+        // ===== 地形(川を掘り込む) =====
         var td = new TerrainData { heightmapResolution = 257 };
         td.size = new Vector3(200, 20, 200);
         int r = td.heightmapResolution;
@@ -26,21 +106,87 @@ public static class WorldBuilder
         for (int y = 0; y < r; y++)
             for (int x = 0; x < r; x++)
             {
-                float nx = x / (float)r, ny = y / (float)r;
+                float nx = x / (r - 1f), ny = y / (r - 1f);
                 float d = Vector2.Distance(new Vector2(nx, ny), new Vector2(0.5f, 0.5f));
                 float hill = Mathf.PerlinNoise(nx * 6f, ny * 6f) * 0.5f + Mathf.PerlinNoise(nx * 14f, ny * 14f) * 0.15f;
                 float flat = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.25f, d)); // 中央は平ら
-                h[y, x] = Mathf.Lerp(0.15f, 0.15f + hill * 0.8f, flat);
+                float v = Mathf.Lerp(0.15f, 0.15f + hill * 0.8f, flat);
+
+                float wx = nx * 200f - 100f, wz = ny * 200f - 100f;
+                float dist = Mathf.Abs(wx - RiverX(wz));
+                float m = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5f, 14f, dist));   // 川の中心ほど1
+                h[y, x] = Mathf.Lerp(v, 0.04f, m);   // 河床は0.8m、水面は2.2m
             }
         td.SetHeights(0, 0, h);
-        if (!AssetDatabase.IsValidFolder("Assets/Generated")) AssetDatabase.CreateFolder("Assets", "Generated");
-        AssetDatabase.CreateAsset(td, "Assets/Generated/Terrain.asset");
-        var tObj = Terrain.CreateTerrainGameObject(td);
-        tObj.transform.position = new Vector3(-100, 0, -100);
-        tObj.GetComponent<Terrain>().materialTemplate = Mat(new Color(0.3f, 0.55f, 0.25f));
-        var terrain = tObj.GetComponent<Terrain>();
 
-        // 島の端の見えない壁(外に出て落ちないように)
+        // 地形テクスチャ(草・岩・砂)を高さ/傾斜で塗り分け
+        var grassTex = Save(NoiseTex(new Color(0.18f, 0.38f, 0.1f), new Color(0.35f, 0.55f, 0.18f), 8f), "TexGrass.asset");
+        var rockTex = Save(NoiseTex(new Color(0.35f, 0.34f, 0.33f), new Color(0.58f, 0.56f, 0.53f), 6f), "TexRock.asset");
+        var sandTex = Save(NoiseTex(new Color(0.65f, 0.58f, 0.4f), new Color(0.82f, 0.75f, 0.55f), 10f), "TexSand.asset");
+        var layers = new TerrainLayer[3];
+        var texes = new[] { grassTex, rockTex, sandTex };
+        for (int i = 0; i < 3; i++)
+        {
+            layers[i] = new TerrainLayer { diffuseTexture = texes[i], tileSize = new Vector2(8, 8) };
+            Save(layers[i], "Layer" + i + ".terrainlayer");
+        }
+        td.terrainLayers = layers;
+        int ar = 256;
+        td.alphamapResolution = ar;
+        var alpha = new float[ar, ar, 3];
+        for (int y = 0; y < ar; y++)
+            for (int x = 0; x < ar; x++)
+            {
+                float nx = x / (ar - 1f), ny = y / (ar - 1f);
+                float hh = td.GetInterpolatedHeight(nx, ny), st = td.GetSteepness(nx, ny);
+                float jitter = Mathf.PerlinNoise(nx * 40f, ny * 40f) * 0.5f;
+                float sand = Mathf.Clamp01((3.9f + jitter - hh) / 0.9f);
+                float rock = Mathf.Clamp01((st - 24f) / 10f);
+                float grass = Mathf.Max(0.0001f, 1f - sand - rock);
+                float sum = grass + rock + sand;
+                alpha[y, x, 0] = grass / sum; alpha[y, x, 1] = rock / sum; alpha[y, x, 2] = sand / sum;
+            }
+        td.SetAlphamaps(0, 0, alpha);
+
+        // 草(品質3で表示)
+        var blade = Save(GrassBladeTex(), "TexGrassBlade.asset");
+        td.SetDetailResolution(256, 8);
+        td.detailPrototypes = new[]
+        {
+            new DetailPrototype
+            {
+                usePrototypeMesh = false, prototypeTexture = blade, renderMode = DetailRenderMode.GrassBillboard,
+                minWidth = 0.9f, maxWidth = 1.6f, minHeight = 0.6f, maxHeight = 1.2f,
+                healthyColor = new Color(0.8f, 1f, 0.7f), dryColor = new Color(0.8f, 0.75f, 0.4f), noiseSpread = 0.4f
+            }
+        };
+        var detail = new int[256, 256];
+        for (int y = 0; y < 256; y++)
+            for (int x = 0; x < 256; x++)
+                detail[y, x] = (alpha[y, x, 0] > 0.8f && Random.value < 0.55f) ? 2 : 0;
+        td.SetDetailLayer(0, 0, 0, detail);
+
+        Save(td, "Terrain.asset");
+        var tObj = Terrain.CreateTerrainGameObject(td);
+        tObj.name = "Terrain";
+        tObj.transform.position = new Vector3(-100, 0, -100);
+        var terrain = tObj.GetComponent<Terrain>();
+        var terrainSimple = Save(Mat(new Color(0.3f, 0.55f, 0.25f)), "TerrainSimple.mat");
+        var terrainReal = Save(new Material(Shader.Find("Nature/Terrain/Standard")), "TerrainReal.mat");
+        terrain.materialTemplate = terrainSimple;
+
+        // ===== 川の水面 =====
+        var waterObj = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        waterObj.name = "River Water";
+        Object.DestroyImmediate(waterObj.GetComponent<Collider>());
+        waterObj.transform.position = new Vector3(0, WaterInfo.Level, 0);
+        waterObj.transform.localScale = new Vector3(20, 1, 20);   // 200m四方
+        waterObj.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        var waterNoise = Save(NoiseTex(new Color(0.7f, 0.8f, 0.85f), Color.white, 5f), "TexWater.asset");
+        var waterSimple = Save(WaterMat(new Color(0.2f, 0.5f, 0.8f, 0.85f), 0.1f), "WaterSimple.mat");
+        var waterReal = Save(WaterMat(new Color(0.12f, 0.38f, 0.55f, 0.6f), 0.95f, waterNoise), "WaterReal.mat");
+
+        // ===== 島の端の見えない壁 =====
         var walls = new GameObject("BoundaryWalls");
         for (int i = 0; i < 4; i++)
         {
@@ -53,34 +199,39 @@ public static class WorldBuilder
             w.transform.position = ns ? new Vector3(0, 40, sign * 99f) : new Vector3(sign * 99f, 40, 0);
         }
 
-        // 光
-        var sun = GameObject.Find("Directional Light");
-        if (sun)
-        {
-            sun.name = "Sun";
-            sun.transform.rotation = Quaternion.Euler(40, -30, 0);
-            var sl = sun.GetComponent<Light>();
-            sl.color = new Color(1f, 0.96f, 0.85f); sl.intensity = 1.3f; sl.shadows = LightShadows.Soft;
-        }
-        // 太陽が見える空(Procedural Skybox。太陽の位置はSunライトに連動)
-        var sky = new Material(Shader.Find("Skybox/Procedural"));
+        // ===== 太陽・月・空 =====
+        var sunObj = GameObject.Find("Directional Light");
+        sunObj.name = "Sun";
+        var sunLight = sunObj.GetComponent<Light>();
+        sunLight.intensity = 1.3f;
+        var moonObj = new GameObject("Moon");
+        var moon = moonObj.AddComponent<Light>();
+        moon.type = LightType.Directional; moon.color = new Color(0.55f, 0.65f, 1f); moon.intensity = 0f; moon.shadows = LightShadows.None;
+        var sky = Save(new Material(Shader.Find("Skybox/Procedural")), "Sky.mat");
         sky.SetFloat("_SunSize", 0.06f);
         sky.SetFloat("_SunSizeConvergence", 5f);
         sky.SetFloat("_AtmosphereThickness", 1.0f);
         RenderSettings.skybox = sky;
-        RenderSettings.sun = sun ? sun.GetComponent<Light>() : null;
-        AssetDatabase.CreateAsset(sky, "Assets/Generated/Sky.mat");
-        RenderSettings.ambientLight = new Color(0.45f, 0.5f, 0.6f);
+        RenderSettings.sun = sunLight;
         RenderSettings.fog = true;
         RenderSettings.fogColor = new Color(0.7f, 0.8f, 0.9f);
         RenderSettings.fogDensity = 0.008f;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
 
-        // 管理
+        var dn = new GameObject("DayNightCycle").AddComponent<DayNightCycle>();
+        dn.sun = sunLight; dn.moon = moon;
+
+        // ===== 管理 =====
         var gmObj = new GameObject("GameManager");
         var gm = gmObj.AddComponent<GameManager>();
+        var qm = new GameObject("QualityManager").AddComponent<QualityManager>();
+        qm.terrain = terrain; qm.terrainSimple = terrainSimple; qm.terrainReal = terrainReal;
+        qm.water = waterObj.GetComponent<Renderer>(); qm.waterSimple = waterSimple; qm.waterReal = waterReal;
+        qm.sun = sunLight;
+        qm.water.sharedMaterial = waterSimple;
 
-        // 遺跡(中央)
+        // ===== 遺跡(中央) =====
         float cy = terrain.SampleHeight(Vector3.zero);
         var shrine = new GameObject("Shrine");
         shrine.transform.position = new Vector3(0, cy, 0);
@@ -88,55 +239,63 @@ public static class WorldBuilder
         for (int i = 0; i < 6; i++)
         {
             float a = i * Mathf.PI * 2 / 6;
-            var p = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            p.transform.SetParent(shrine.transform);
-            p.transform.localPosition = new Vector3(Mathf.Cos(a) * 5, 3, Mathf.Sin(a) * 5);
-            p.transform.localScale = new Vector3(1, 6, 1);
-            p.GetComponent<Renderer>().sharedMaterial = matStone;
+            Prim(PrimitiveType.Cube, shrine.transform, new Vector3(Mathf.Cos(a) * 5, 3, Mathf.Sin(a) * 5), new Vector3(1, 6, 1), matStone, true);
         }
-        var altar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        altar.transform.SetParent(shrine.transform);
-        altar.transform.localPosition = new Vector3(0, 0.5f, 0);
-        altar.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
-        altar.GetComponent<Renderer>().sharedMaterial = matStone;
-        var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        orb.transform.SetParent(shrine.transform);
-        orb.transform.localPosition = new Vector3(0, 2f, 0);
-        orb.GetComponent<Renderer>().sharedMaterial = Mat(new Color(0.4f, 0.9f, 1f), true);
-        Object.DestroyImmediate(orb.GetComponent<Collider>());
+        Prim(PrimitiveType.Cylinder, shrine.transform, new Vector3(0, 0.5f, 0), new Vector3(2.5f, 0.5f, 2.5f), matStone, true);
+        Prim(PrimitiveType.Sphere, shrine.transform, new Vector3(0, 2f, 0), Vector3.one, Mat(new Color(0.4f, 0.9f, 1f), true));
         var lightObj = new GameObject("Glow");
         lightObj.transform.SetParent(shrine.transform);
         lightObj.transform.localPosition = new Vector3(0, 2f, 0);
         var glow = lightObj.AddComponent<Light>();
-        glow.type = LightType.Point; glow.range = 25; glow.color = new Color(0.4f, 0.9f, 1f);
+        glow.type = LightType.Point; glow.range = 25; glow.color = new Color(0.4f, 0.9f, 1f); glow.shadows = LightShadows.None;
         var trig = shrine.AddComponent<SphereCollider>();
         trig.isTrigger = true; trig.radius = 4f; trig.center = new Vector3(0, 1, 0);
-        var sh = shrine.AddComponent<Shrine>();
-        sh.glow = glow;
+        shrine.AddComponent<Shrine>().glow = glow;
 
-        // 木
+        // ===== 木(シンプル版/リアル版を品質で切替) =====
         var matTrunk = Mat(new Color(0.4f, 0.28f, 0.15f));
+        var matTrunkDark = Mat(new Color(0.28f, 0.19f, 0.1f));
         var matLeaf = Mat(new Color(0.15f, 0.45f, 0.2f));
+        var leafMats = new[] { Mat(new Color(0.1f, 0.35f, 0.12f)), Mat(new Color(0.16f, 0.45f, 0.14f)), Mat(new Color(0.25f, 0.55f, 0.18f)) };
         var trees = new GameObject("Trees");
-        for (int i = 0; i < 160; i++)
+        int made = 0, tries = 0;
+        while (made < 160 && tries++ < 2000)
         {
             var pos = RandomPos(terrain, 14f, 95f);
+            if (Mathf.Abs(pos.x - RiverX(pos.z)) < 15f) continue;   // 川の近くには生えない
+            made++;
             var t = new GameObject("Tree"); t.transform.SetParent(trees.transform); t.transform.position = pos;
-            var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            trunk.transform.SetParent(t.transform);
-            trunk.transform.localPosition = new Vector3(0, 1.5f, 0);
-            trunk.transform.localScale = new Vector3(0.6f, 1.5f, 0.6f);
-            trunk.GetComponent<Renderer>().sharedMaterial = matTrunk;
-            var leaf = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            leaf.transform.SetParent(t.transform);
+            t.transform.rotation = Quaternion.Euler(0, Random.Range(0, 360f), 0);
             float s = Random.Range(2.5f, 4f);
-            leaf.transform.localPosition = new Vector3(0, 4f, 0);
-            leaf.transform.localScale = new Vector3(s, s * 1.2f, s);
-            leaf.GetComponent<Renderer>().sharedMaterial = matLeaf;
-            // 葉にも当たり判定を残す(貫通防止)
+
+            // 当たり判定は共通(幹と葉)
+            var cap = t.AddComponent<CapsuleCollider>(); cap.center = new Vector3(0, 2, 0); cap.height = 4; cap.radius = 0.35f;
+            var sph = t.AddComponent<SphereCollider>(); sph.center = new Vector3(0, 4.2f, 0); sph.radius = s * 0.5f;
+
+            var simple = new GameObject("Simple"); simple.transform.SetParent(t.transform, false);
+            Prim(PrimitiveType.Cylinder, simple.transform, new Vector3(0, 1.5f, 0), new Vector3(0.6f, 1.5f, 0.6f), matTrunk);
+            Prim(PrimitiveType.Sphere, simple.transform, new Vector3(0, 4f, 0), new Vector3(s, s * 1.2f, s), matLeaf);
+
+            var real = new GameObject("Real"); real.transform.SetParent(t.transform, false);
+            Prim(PrimitiveType.Cylinder, real.transform, new Vector3(0, 1.0f, 0), new Vector3(0.7f, 1.0f, 0.7f), matTrunkDark);
+            Prim(PrimitiveType.Cylinder, real.transform, new Vector3(0, 2.7f, 0), new Vector3(0.45f, 0.8f, 0.45f), matTrunk);
+            for (int b = 0; b < 3; b++)
+            {
+                var br = Prim(PrimitiveType.Cylinder, real.transform, new Vector3(0, 3f, 0), new Vector3(0.12f, 0.9f, 0.12f), matTrunk);
+                br.transform.localRotation = Quaternion.Euler(Random.Range(25f, 50f), b * 120f + Random.Range(-20f, 20f), 0);
+                br.transform.localPosition += br.transform.up * 0.7f;
+            }
+            for (int l = 0; l < 7; l++)
+            {
+                float ls = s * Random.Range(0.45f, 0.7f);
+                var off = new Vector3(Random.Range(-1f, 1f), Random.Range(-0.2f, 1.2f), Random.Range(-1f, 1f)) * s * 0.35f;
+                Prim(PrimitiveType.Sphere, real.transform, new Vector3(0, 4.1f, 0) + off,
+                     new Vector3(ls, ls * Random.Range(0.8f, 1.1f), ls), leafMats[Random.Range(0, 3)]);
+            }
+            var qv = t.AddComponent<QualityVariant>(); qv.simple = simple; qv.real = real;
         }
 
-        // クリスタル
+        // ===== クリスタル =====
         var matCrystal = Mat(new Color(1f, 0.4f, 0.9f), true);
         int count = 8;
         for (int i = 0; i < count; i++)
@@ -144,7 +303,10 @@ public static class WorldBuilder
             float a = i * Mathf.PI * 2 / count + Random.Range(-0.3f, 0.3f);
             float dist = Random.Range(35f, 85f);
             var pos = new Vector3(Mathf.Cos(a) * dist, 0, Mathf.Sin(a) * dist);
-            pos.y = terrain.SampleHeight(pos) + 1.2f;
+            float rx = RiverX(pos.z);
+            if (Mathf.Abs(pos.x - rx) < 10f) pos.x = rx + (pos.x >= rx ? 16f : -16f);   // 川の中を避ける
+            pos.x = Mathf.Clamp(pos.x, -90f, 90f);
+            pos.y = Mathf.Max(terrain.SampleHeight(pos), WaterInfo.Level) + 1.2f;
             var c = GameObject.CreatePrimitive(PrimitiveType.Cube);
             c.name = "Crystal";
             c.transform.position = pos;
@@ -153,12 +315,12 @@ public static class WorldBuilder
             c.GetComponent<Renderer>().sharedMaterial = matCrystal;
             c.GetComponent<Collider>().isTrigger = true;
             var l = new GameObject("L"); l.transform.SetParent(c.transform, false);
-            var lt = l.AddComponent<Light>(); lt.range = 6; lt.color = new Color(1f, 0.4f, 0.9f);
+            var lt = l.AddComponent<Light>(); lt.range = 6; lt.color = new Color(1f, 0.4f, 0.9f); lt.shadows = LightShadows.None;
             c.AddComponent<Crystal>();
         }
         gm.total = count;
 
-        // プレイヤー
+        // ===== プレイヤー =====
         var player = new GameObject("Player");
         player.transform.position = new Vector3(0, cy + 1.5f, -12);
         var cc = player.AddComponent<CharacterController>();
@@ -175,6 +337,7 @@ public static class WorldBuilder
         if (!AssetDatabase.IsValidFolder("Assets/Scenes")) AssetDatabase.CreateFolder("Assets", "Scenes");
         EditorSceneManager.SaveScene(scene, path);
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) };
+        AssetDatabase.SaveAssets();
         Debug.Log("Adventure world built: " + path);
     }
 
