@@ -6,6 +6,16 @@ public class GameManager : MonoBehaviour
     public static GameManager Instance;
     public static bool HideMenu;   // 撮影用
     bool confirmQuit;
+    public int stars, starTotal;      // 星の庭の「星のかけら」
+    public bool inGarden;
+    public string prompt = "";        // 画面下の操作ヒント
+    public static float Flash;        // 白フラッシュ(0〜1)
+
+    public void CollectStar()
+    {
+        stars++;
+        Say(stars >= starTotal ? "星のかけらが揃った! 頂の塔へ" : $"星のかけら {stars}/{starTotal}");
+    }
     public int total;
     public int collected;
     float messageTimer;
@@ -21,7 +31,11 @@ public class GameManager : MonoBehaviour
 
     public void Say(string m) { message = m; messageTimer = 4f; }
 
-    void Update() { if (messageTimer > 0) messageTimer -= Time.unscaledDeltaTime; }
+    void Update()
+    {
+        if (messageTimer > 0) messageTimer -= Time.unscaledDeltaTime;
+        Flash = Mathf.Max(0, Flash - Time.unscaledDeltaTime * 0.8f);
+    }
 
     void OnGUI()
     {
@@ -30,6 +44,15 @@ public class GameManager : MonoBehaviour
         GUI.Label(new Rect(20, 16, 400, 36), $"◆ {collected} / {total}", style);
         int h = Mathf.FloorToInt(DayNightCycle.Hour), m = Mathf.FloorToInt((DayNightCycle.Hour - h) * 60f);
         GUI.Label(new Rect(Screen.width - 160, 16, 150, 36), $"{h:00}:{m:00}", style);
+        if (inGarden) GUI.Label(new Rect(20, 48, 400, 36), $"★ {stars} / {starTotal}", style);
+        if (!string.IsNullOrEmpty(prompt) && !PlayerController.Paused)
+            GUI.Label(new Rect(0, Screen.height - 120, Screen.width, 40), prompt, new GUIStyle(style) { alignment = TextAnchor.UpperCenter, fontSize = 26 });
+        if (Flash > 0.01f)
+        {
+            GUI.color = new Color(1, 1, 1, Flash);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
         if (messageTimer > 0)
         {
             var c = new GUIStyle(style) { alignment = TextAnchor.UpperCenter };

@@ -1,8 +1,9 @@
 using UnityEngine;
 
-// 回転・上下に浮くクリスタル。触れると収集
+// 回転・上下に浮くクリスタル。触れると収集(star=trueなら星の庭の「星のかけら」)
 public class Crystal : MonoBehaviour
 {
+    public bool star;
     Vector3 basePos;
 
     void Start() { basePos = transform.position; }
@@ -16,7 +17,7 @@ public class Crystal : MonoBehaviour
     void OnTriggerEnter(Collider other)
     {
         if (!other.GetComponent<PlayerController>()) return;
-        GameManager.Instance.Collect();
+        if (star) GameManager.Instance.CollectStar(); else GameManager.Instance.Collect();
         Destroy(gameObject);
     }
 }

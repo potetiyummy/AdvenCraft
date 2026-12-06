@@ -16,9 +16,25 @@ public class PlayerController : MonoBehaviour
     float velY;
     Vector3 safePos;
     float safeTimer;
-    const float fallLimit = -5f;
+    public static bool InputLocked;   // 儀式中などの操作ロック
+    public static float Shake;        // 画面の揺れ(0〜1)
 
     public static bool Paused => Cursor.lockState != CursorLockMode.Locked;
+
+    // 門などでの瞬間移動。安全位置も更新して、落下時に元の場所へ戻らないようにする
+    public void Teleport(Vector3 pos, float yaw)
+    {
+        cc.enabled = false;
+        transform.position = pos;
+        transform.rotation = Quaternion.Euler(0, yaw, 0);
+        cc.enabled = true;
+        safePos = pos; safeTimer = 0; velY = 0;
+    }
+
+    void LateUpdate()
+    {
+        if (cam) cam.localPosition = new Vector3(0, 1.6f, 0) + Random.insideUnitSphere * (Shake * 0.04f);
+    }
 
     public static void SetPaused(bool paused)
     {
@@ -38,7 +54,7 @@ public class PlayerController : MonoBehaviour
     void Update()
     {
         if (Input.GetKeyDown(KeyCode.Escape)) SetPaused(!Paused);
-        if (Paused) return;
+        if (Paused || InputLocked) return;
 
         transform.Rotate(0, Input.GetAxis("Mouse X") * mouseSensitivity, 0);
         pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * mouseSensitivity, -85f, 85f);
@@ -65,7 +81,7 @@ public class PlayerController : MonoBehaviour
         else safeTimer = 0;
 
         // 落下したら最後の安全位置へ戻す
-        if (transform.position.y < fallLimit) Respawn();
+        if (transform.position.y < safePos.y - 30f) Respawn();
     }
 
     void Respawn()

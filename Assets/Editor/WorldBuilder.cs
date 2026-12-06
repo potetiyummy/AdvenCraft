@@ -384,13 +384,15 @@ public static class WorldBuilder
         var stoneTex = Save(NoiseTex(new Color(0.5f, 0.5f, 0.52f), new Color(0.72f, 0.72f, 0.74f), 5f), "TexStone.asset");
         var stoneNrm = NormalTex("NrmStone", 5f, 6f);
         var matStone = LitTex(stoneTex, Color.white, 0.2f, stoneNrm, new Vector2(1, 2));
+        var pillarRenderers = new Renderer[6];
         for (int i = 0; i < 6; i++)
         {
             float a = i * Mathf.PI * 2 / 6;
-            Prim(PrimitiveType.Cube, shrine.transform, new Vector3(Mathf.Cos(a) * 5, 3, Mathf.Sin(a) * 5), new Vector3(1, 6, 1), matStone, true);
+            pillarRenderers[i] = Prim(PrimitiveType.Cube, shrine.transform, new Vector3(Mathf.Cos(a) * 5, 3, Mathf.Sin(a) * 5), new Vector3(1, 6, 1), matStone, true).GetComponent<Renderer>();
         }
         Prim(PrimitiveType.Cylinder, shrine.transform, new Vector3(0, 0.5f, 0), new Vector3(2.5f, 0.5f, 2.5f), matStone, true);
-        Prim(PrimitiveType.Sphere, shrine.transform, new Vector3(0, 2f, 0), Vector3.one, Lit(new Color(0.4f, 0.9f, 1f), 0.9f, true));
+        var orbMat = Lit(new Color(0.4f, 0.9f, 1f), 0.9f, true);
+        var orbObj = Prim(PrimitiveType.Sphere, shrine.transform, new Vector3(0, 2f, 0), Vector3.one, orbMat);
         var lightObj = new GameObject("Glow");
         lightObj.transform.SetParent(shrine.transform);
         lightObj.transform.localPosition = new Vector3(0, 2f, 0);
@@ -398,7 +400,30 @@ public static class WorldBuilder
         glow.type = LightType.Point; glow.range = 25; glow.color = new Color(0.4f, 0.9f, 1f); glow.shadows = LightShadows.None;
         var trig = shrine.AddComponent<SphereCollider>();
         trig.isTrigger = true; trig.radius = 4f; trig.center = new Vector3(0, 1, 0);
-        shrine.AddComponent<Shrine>().glow = glow;
+        var shrineComp = shrine.AddComponent<Shrine>();
+        shrineComp.glow = glow; shrineComp.orb = orbObj.transform; shrineComp.pillars = pillarRenderers; shrineComp.spiritMat = orbMat;
+
+        // 光の門(儀式のあとに出現)と、新ステージ「星の庭」
+        Vector3 gardenOrigin = new Vector3(400, 60, 0);
+        float portalZ = 11f;
+        var portalPos = new Vector3(0, terrain.SampleHeight(new Vector3(0, 0, portalZ)), portalZ);
+        var islandArrival = new Vector3(0, terrain.SampleHeight(new Vector3(0, 0, portalZ + 6f)) + 1.5f, portalZ + 6f);
+        var portal = BuildPortal("Portal To Garden", portalPos, new Color(0.4f, 0.9f, 1f));
+        portal.SetActive(false);
+        var pcomp = portal.AddComponent<Portal>();
+        pcomp.toGarden = true; pcomp.target = gardenOrigin + new Vector3(0, 1.5f, 6f); pcomp.yaw = 0f;
+        shrineComp.portal = portal;
+        BuildGarden(gardenOrigin, islandArrival, gm);
+
+        // 夜空の星(夜だけ表示)
+        var starsObj = new GameObject("Stars");
+        var starMat = new Material(Shader.Find("Universal Render Pipeline/Unlit")); starMat.SetColor("_BaseColor", Color.white);
+        for (int i = 0; i < 350; i++)
+        {
+            var dir = Random.onUnitSphere; dir.y = Mathf.Abs(dir.y) * 0.9f + 0.05f; dir.Normalize();
+            Prim(PrimitiveType.Sphere, starsObj.transform, dir * 100f, Vector3.one * Random.Range(0.4f, 0.9f), starMat);
+        }
+        dn.stars = starsObj.transform;
 
         // ----- 木(シンプル版/リアル版を品質で切替) -----
         var barkTex = Save(NoiseTex(new Color(0.2f, 0.13f, 0.07f), new Color(0.45f, 0.32f, 0.2f), 4f), "TexBark.asset");
@@ -496,6 +521,101 @@ public static class WorldBuilder
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) };
         AssetDatabase.SaveAssets();
         Debug.Log("Adventure world built: " + path);
+    }
+
+    // 弱めに発光するマテリアル(星の庭の足場パネル用。強すぎると白飛びする)
+    static Material Soft(Color c, float k = 0.9f)
+    {
+        var m = Lit(c * 0.5f, 0.4f);
+        m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", c * k);
+        return m;
+    }
+
+    // 光の門(リング+光る面+トリガー)。root原点が足元
+    static GameObject BuildPortal(string name, Vector3 pos, Color color)
+    {
+        var root = new GameObject(name);
+        root.transform.position = pos;
+        var mat = Soft(color, 1.4f);
+        for (int i = 0; i < 16; i++)
+        {
+            float a = i * Mathf.PI * 2 / 16;
+            var c = Prim(PrimitiveType.Cube, root.transform, new Vector3(Mathf.Cos(a) * 2.2f, 2.6f + Mathf.Sin(a) * 2.2f, 0), new Vector3(0.5f, 0.5f, 0.5f), mat);
+            c.transform.localRotation = Quaternion.Euler(0, 0, a * Mathf.Rad2Deg + 45f);
+        }
+        var discMat = Soft(color, 0.7f);
+        var disc = Prim(PrimitiveType.Cylinder, root.transform, new Vector3(0, 2.6f, 0), new Vector3(4.2f, 0.04f, 4.2f), discMat);
+        disc.transform.localRotation = Quaternion.Euler(90, 0, 0);
+        var lightObj = new GameObject("Light"); lightObj.transform.SetParent(root.transform, false);
+        lightObj.transform.localPosition = new Vector3(0, 2.6f, 1f);
+        var l = lightObj.AddComponent<Light>(); l.type = LightType.Point; l.range = 14; l.intensity = 4; l.color = color; l.shadows = LightShadows.None;
+        var bc = root.AddComponent<BoxCollider>();
+        bc.isTrigger = true; bc.size = new Vector3(3.6f, 4.8f, 1.6f); bc.center = new Vector3(0, 2.4f, 0);
+        return root;
+    }
+
+    // 新ステージ「星の庭」: 夜空に浮かぶ光る足場を登り、頂の塔を目指す
+    static void BuildGarden(Vector3 origin, Vector3 islandArrival, GameManager gm)
+    {
+        var root = new GameObject("Star Garden");
+        root.transform.position = origin;
+        var stone = Lit(new Color(0.16f, 0.17f, 0.24f), 0.3f);
+        var panels = new[] { Soft(new Color(0.3f, 0.7f, 1f)), Soft(new Color(0.7f, 0.4f, 1f)), Soft(new Color(0.3f, 1f, 0.8f)) };
+        var starMat = Lit(new Color(1f, 0.85f, 0.3f), 0.9f, true);
+
+        void Platform(Vector3 center, Vector3 size, int i, bool light)
+        {
+            var p = Prim(PrimitiveType.Cube, root.transform, center - new Vector3(0, size.y / 2, 0) - origin, size, stone, true);
+            Prim(PrimitiveType.Cube, root.transform, center - origin + new Vector3(0, 0.03f, 0), new Vector3(size.x - 0.8f, 0.06f, size.z - 0.8f), panels[i % 3]);
+            if (light)
+            {
+                var lo = new GameObject("L"); lo.transform.SetParent(root.transform, false);
+                lo.transform.position = center + Vector3.up * 3f;
+                var lt = lo.AddComponent<Light>(); lt.range = 14; lt.intensity = 2.5f; lt.color = new Color(0.6f, 0.8f, 1f); lt.shadows = LightShadows.None;
+            }
+        }
+
+        // 出発の大きな足場(上面が origin の高さ)
+        Platform(origin, new Vector3(24, 2, 24), 0, true);
+
+        // 螺旋状に上る足場(段差1m・隙間3m)
+        var pos = origin;
+        int starCount = 0;
+        for (int i = 1; i <= 12; i++)
+        {
+            float a = i * 0.28f;
+            float dist = i == 1 ? 19f : 11f;
+            pos += new Vector3(Mathf.Sin(a), 0, Mathf.Cos(a)) * dist + Vector3.up * 1f;
+            Platform(pos, new Vector3(8, 1, 8), i, i % 3 == 0);
+            if (i == 3 || i == 5 || i == 7 || i == 9 || i == 11 || i == 12)
+            {
+                var s = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                s.name = "Star Shard"; s.transform.SetParent(root.transform);
+                s.transform.position = pos + Vector3.up * 1.6f;
+                s.transform.rotation = Quaternion.Euler(45, 0, 45); s.transform.localScale = Vector3.one * 0.7f;
+                s.GetComponent<Renderer>().sharedMaterial = starMat;
+                s.GetComponent<Collider>().isTrigger = true;
+                s.AddComponent<Crystal>().star = true;
+                starCount++;
+            }
+        }
+        gm.starTotal = starCount;
+
+        // 頂の広場・星の塔・帰りの門
+        float ta = 13 * 0.28f;
+        var top = pos + new Vector3(Mathf.Sin(ta), 0, Mathf.Cos(ta)) * 17f + Vector3.up * 1f;
+        Platform(top, new Vector3(20, 1, 20), 13, true);
+        var tower = Prim(PrimitiveType.Cube, root.transform, top - origin + new Vector3(0, 4f, 0), new Vector3(1.6f, 8f, 1.6f), starMat);
+        tower.transform.localRotation = Quaternion.Euler(0, 45, 0);
+        var trig = new GameObject("Obelisk"); trig.transform.SetParent(root.transform, false);
+        trig.transform.position = top + Vector3.up * 3f;
+        var tb = trig.AddComponent<BoxCollider>(); tb.isTrigger = true; tb.size = new Vector3(6, 8, 6);
+        trig.AddComponent<Obelisk>();
+
+        var back = BuildPortal("Portal To Island", top + new Vector3(7f, 0, 0), new Color(1f, 0.8f, 0.4f));
+        back.transform.SetParent(root.transform, true);
+        var bp = back.AddComponent<Portal>();
+        bp.toGarden = false; bp.target = islandArrival; bp.yaw = 0f;
     }
 
     static Vector3 RandomPos(Terrain t, float min, float max)

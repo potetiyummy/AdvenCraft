@@ -7,6 +7,8 @@ public class DayNightCycle : MonoBehaviour
     public float dayLength = 300f;
     public float startHour = 9f;
     public static float Hour;
+    public static bool Locked;        // 星の庭では時間を止める(夜のまま)
+    public Transform stars;           // 夜に見える星空
 
     static readonly Color DayAmbient = new Color(0.5f, 0.55f, 0.65f);
     static readonly Color NightAmbient = new Color(0.05f, 0.06f, 0.12f);
@@ -20,7 +22,7 @@ public class DayNightCycle : MonoBehaviour
     {
         // Tキー長押しで早送り(約8秒で1日)
         float speed = (!PlayerController.Paused && Input.GetKey(KeyCode.T)) ? 40f : 1f;
-        Hour = (Hour + Time.deltaTime * speed / dayLength * 24f) % 24f;
+        if (!Locked) Hour = (Hour + Time.deltaTime * speed / dayLength * 24f) % 24f;
 
         // 6時=日の出(水平) 12時=真上 18時=日没
         float ang = (Hour - 6f) / 24f * 360f;
@@ -40,6 +42,11 @@ public class DayNightCycle : MonoBehaviour
         }
 
         RenderSettings.fogColor = Color.Lerp(NightFog, DayFog, day);
+        if (stars && Camera.main)
+        {
+            stars.gameObject.SetActive(day < 0.3f);
+            stars.position = Camera.main.transform.position;
+        }
         if (QualityManager.Level >= 3)
         {
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
